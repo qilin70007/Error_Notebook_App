@@ -16,6 +16,7 @@ import {
   FileDown,
   Filter,
   Home,
+  ListChecks,
   LoaderCircle,
   Menu,
   Plus,
@@ -31,6 +32,7 @@ import {
 } from 'lucide-react'
 import { analyzeWithAi } from './lib/ai'
 import { analyzeLocally } from './lib/classifier'
+import { getSolutionModelForItem, matchSolutionModel, modelsForSubject, solutionModels } from './lib/solutionModels'
 import {
   downloadBackup,
   loadItems,
@@ -53,6 +55,7 @@ const subjectStyle: Record<Subject, { short: string; className: string }> = {
 const navItems: Array<{ key: ViewKey; label: string; icon: typeof Home }> = [
   { key: 'home', label: '学习概览', icon: Home },
   { key: 'notebook', label: '我的错题', icon: BookOpen },
+  { key: 'models', label: '解题模型库', icon: ListChecks },
   { key: 'redo', label: '重做练习', icon: RotateCcw },
   { key: 'settings', label: '设置与备份', icon: Settings },
 ]
@@ -70,6 +73,10 @@ const emptyDraft: ErrorDraft = {
 
 function createItem(draft: ErrorDraft, analysis: AiAnalysis, previous?: ErrorItem, mode: 'local' | 'ai' = 'local'): ErrorItem {
   const now = new Date().toISOString()
+  const model = matchSolutionModel(
+    analysis.subject,
+    [draft.title, draft.question, analysis.correctSolution, analysis.explanation, ...analysis.knowledgePoints, ...analysis.tags].join(' '),
+  )
   return {
     id: previous?.id ?? crypto.randomUUID(),
     subject: analysis.subject,
@@ -95,6 +102,7 @@ function createItem(draft: ErrorDraft, analysis: AiAnalysis, previous?: ErrorIte
     updatedAt: now,
     lastReviewedAt: previous?.lastReviewedAt,
     analysisMode: mode,
+    solutionModelId: previous?.subject === analysis.subject && previous.solutionModelId ? previous.solutionModelId : model.id,
   }
 }
 
@@ -137,6 +145,8 @@ function App() {
   const [redoQueue, setRedoQueue] = useState<ErrorItem[]>([])
   const [redoIndex, setRedoIndex] = useState(0)
   const [redoRevealed, setRedoRevealed] = useState(false)
+  const [modelQuery, setModelQuery] = useState('')
+  const [modelSubject, setModelSubject] = useState<Subject | '全部'>('全部')
   const backupInput = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -178,6 +188,18 @@ function App() {
     const weaknesses = [...weaknessMap.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4)
     return { pending, mastered, reviewed, weaknesses }
   }, [items])
+
+  const filteredModels = useMemo(() => {
+    const normalized = modelQuery.trim().toLowerCase()
+    return solutionModels.filter((model) => {
+      if (modelSubject !== '全部' && model.subject !== modelSubject) return false
+      if (!normalized) return true
+      return [model.title, model.category, model.coreMethod, model.answerTemplate, ...model.applicableTo, ...model.keywords]
+        .join(' ')
+        .toLowerCase()
+        .includes(normalized)
+    })
+  }, [modelQuery, modelSubject])
 
   const notify = (text: string, kind: 'ok' | 'error' = 'ok') => setToast({ text, kind })
 
@@ -318,9 +340,9 @@ function App() {
         <div>
           <p className="eyebrow">今天也向前一步</p>
           <h1>把每一次出错，变成下一次得分。</h1>
-          <p>自动归类错因、沉淀知识薄弱点，用重做真正关掉一道错题。</p>
+          <p>自动归类错因、匹配标准解题模型，再用重做真正关掉一道错题。</p>
         </div>
-        <button className="primary large" onClick={openCreate}><Plus size={19} />录入新错题</button>
+        <div className="welcome-actions"><button className="secondary large" onClick={() => setView('models')}><ListChecks size={19} />查看解题模型</button><button className="primary large" onClick={openCreate}><Plus size={19} />录入新错题</button></div>
       </section>
 
       <section className="stat-grid">
@@ -388,6 +410,8 @@ function App() {
         <section className="notebook-list">
           {filteredItems.map((item) => {
             const expanded = expandedId === item.id
+            const solutionModel = getSolutionModelForItem(item)
+            const automaticModel = matchSolutionModel(item.subject, [item.title, item.question, item.correctSolution, item.explanation, ...item.knowledgePoints, ...item.tags].join(' '))
             return <article className={`error-card ${expanded ? 'expanded' : ''}`} key={item.id}>
               <div className="error-card-summary">
                 <input aria-label={`选择${item.title}`} type="checkbox" checked={selected.has(item.id)} onChange={() => setSelected((current) => { const next = new Set(current); next.has(item.id) ? next.delete(item.id) : next.add(item.id); return next })} />
@@ -407,6 +431,14 @@ function App() {
                   <div><p className="detail-label right">正确答案</p><p>{item.correctAnswer}</p></div>
                 </div>
                 <div className="analysis-box"><div className="analysis-title"><BrainCircuit size={20} /><strong>{item.analysisMode === 'ai' ? 'AI 错因分析' : '本地错因分析'}</strong></div><p><b>错误根源：</b>{item.rootCause}</p><p><b>思路讲解：</b>{item.explanation}</p><p><b>改进动作：</b>{item.improvementAdvice}</p></div>
+                <div className="solution-model-box">
+                  <div className="solution-model-heading"><div><ListChecks size={20} /><span><small>标准解题模型 · {solutionModel.category}</small><strong>{solutionModel.title}</strong></span></div><select aria-label="切换标准解题模型" value={item.solutionModelId ?? ''} onChange={(event) => setItems((current) => current.map((entry) => entry.id === item.id ? { ...entry, solutionModelId: event.target.value || undefined, updatedAt: new Date().toISOString() } : entry))}><option value="">自动匹配：{automaticModel.title}</option>{modelsForSubject(item.subject).map((model) => <option value={model.id} key={model.id}>{model.title}</option>)}</select></div>
+                  <p className="model-core"><b>核心方法：</b>{solutionModel.coreMethod}</p>
+                  <ol>{solutionModel.steps.map((step, index) => <li key={`${solutionModel.id}-detail-${index}`}><span>{index + 1}</span><p>{step}</p></li>)}</ol>
+                  <div className="model-template"><b>作答模板</b><p>{solutionModel.answerTemplate}</p></div>
+                  <div className="model-checks"><b>完成后检查：</b>{solutionModel.checks.map((check) => <span key={check}><Check size={13} />{check}</span>)}</div>
+                  <button className="model-library-link" onClick={() => { setModelSubject(item.subject); setModelQuery(solutionModel.title); setView('models') }}>在模型库中查看完整示例 <ChevronRight size={15} /></button>
+                </div>
                 <div className="variants"><p className="detail-label"><Sparkles size={15} /> 举一反三</p>{item.variants.map((variant, index) => <details key={`${item.id}-variant-${index}`}><summary><span>{index + 1}</span>{variant.question}</summary><div><p><b>提示：</b>{variant.hint}</p><p><b>答案：</b>{variant.answer}</p></div></details>)}</div>
                 <div className="card-actions">
                   <button onClick={() => setItems((current) => current.map((entry) => entry.id === item.id ? { ...entry, mastered: !entry.mastered, updatedAt: new Date().toISOString() } : entry))}><Check size={16} />{item.mastered ? '改为待复习' : '标记已掌握'}</button>
@@ -422,8 +454,33 @@ function App() {
     </div>
   }
 
+  const renderModels = () => (
+    <div className="page-stack models-page">
+      <section className="page-title-row">
+        <div><p className="eyebrow">会做一道，也会做一类</p><h1>标准解题模型库</h1><p>收录 {solutionModels.length} 个上海初中语文、数学、英语常见题型的方法、步骤、作答模板和检查清单。</p></div>
+      </section>
+      <section className="model-intro panel"><span><ListChecks /></span><div><strong>解题模型怎么用？</strong><p>先判断题型，再按标准步骤独立完成；答案不一致时，找出自己从哪一步开始偏离。错题会自动匹配模型，也可以在错题详情中手动切换。</p></div></section>
+      <section className="model-toolbar panel">
+        <label className="search-box"><Search size={18} /><input value={modelQuery} onChange={(event) => setModelQuery(event.target.value)} placeholder="搜索题型、方法或关键词……" />{modelQuery && <button onClick={() => setModelQuery('')}><X size={16} /></button>}</label>
+        <div className="model-subject-tabs"><button className={modelSubject === '全部' ? 'active' : ''} onClick={() => setModelSubject('全部')}>全部 <small>{solutionModels.length}</small></button>{SUBJECTS.map((subject) => <button className={modelSubject === subject ? 'active' : ''} onClick={() => setModelSubject(subject)} key={subject}>{subject} <small>{modelsForSubject(subject).length}</small></button>)}</div>
+      </section>
+      {filteredModels.length ? <section className="model-grid">
+        {filteredModels.map((model) => <article className={`model-card panel ${subjectStyle[model.subject].className}`} key={model.id}>
+          <div className="model-card-heading"><span className={`subject-badge ${subjectStyle[model.subject].className}`}>{subjectStyle[model.subject].short}</span><div><small>{model.subject} · {model.category}{model.isGeneral ? ' · 通用兜底' : ''}</small><h2>{model.title}</h2></div></div>
+          <div className="model-applicable"><b>适用：</b>{model.applicableTo.map((type) => <span key={type}>{type}</span>)}</div>
+          <p className="model-core"><b>核心方法：</b>{model.coreMethod}</p>
+          <ol>{model.steps.map((step, index) => <li key={`${model.id}-${index}`}><span>{index + 1}</span><p>{step}</p></li>)}</ol>
+          <div className="model-template"><b>作答模板</b><p>{model.answerTemplate}</p></div>
+          <div className="model-checks"><b>检查清单</b>{model.checks.map((check) => <span key={check}><Check size={13} />{check}</span>)}</div>
+          <details className="model-example"><summary>查看简单示例 <ChevronRight size={15} /></summary><div><b>例题</b><p>{model.example.question}</p><b>思路</b><p>{model.example.outline}</p></div></details>
+        </article>)}
+      </section> : <section className="empty-state panel"><Search /><h2>没有匹配的解题模型</h2><p>试试题型名称，如“作用题”“方程”“完形填空”。</p><button className="secondary" onClick={() => { setModelQuery(''); setModelSubject('全部') }}>清除筛选</button></section>}
+    </div>
+  )
+
   const renderRedo = () => {
     const current = redoQueue[redoIndex]
+    const currentModel = current ? getSolutionModelForItem(current) : null
     if (redoQueue.length && redoIndex >= redoQueue.length) return <div className="page-stack"><section className="redo-finish panel"><span><CheckCircle2 /></span><h1>本轮重做完成</h1><p>连续答对 2 次的错题会自动标记为已掌握。不要追求一次全对，稳定地关掉错题更重要。</p><div><button className="secondary" onClick={() => setView('home')}>查看学习概览</button><button className="primary" onClick={() => { setRedoQueue([]); startRedo() }}>再练一组</button></div></section></div>
     return <div className="page-stack">
       <section className="page-title-row"><div><p className="eyebrow">主动回忆</p><h1>重做练习</h1><p>先独立作答，再展开答案；连续答对 2 次视为掌握。</p></div><button className="secondary" onClick={async () => { try { const { exportRedoDocx } = await import('./lib/exportDocx'); await exportRedoDocx(items.filter((item) => !item.mastered)); notify('DOCX 重做卷已生成') } catch (error) { notify(error instanceof Error ? error.message : '导出失败', 'error') } }}><Printer size={18} />打印全部待复习题</button></section>
@@ -436,7 +493,7 @@ function App() {
         <article className="redo-card panel">
           <div className="redo-question"><span className={`subject-badge ${subjectStyle[current.subject].className}`}>{subjectStyle[current.subject].short}</span><div><h2>{current.title}</h2><p>{current.question || '请根据题目图片作答。'}</p>{current.imageDataUrl && <img src={current.imageDataUrl} alt="错题原图" />}</div></div>
           <div className="paper-lines"><span /><span /><span /><span /></div>
-          {!redoRevealed ? <button className="secondary reveal" onClick={() => setRedoRevealed(true)}><Eye size={18} />显示答案与解析</button> : <div className="redo-answer"><p className="detail-label right">正确答案</p><p>{current.correctAnswer}</p><p className="detail-label">关键思路</p><p>{current.correctSolution}</p><div className="grade-actions"><button className="wrong-button" onClick={() => gradeRedo(false)}><X size={18} />仍然不会</button><button className="right-button" onClick={() => gradeRedo(true)}><Check size={18} />这次答对了</button></div></div>}
+          {!redoRevealed ? <button className="secondary reveal" onClick={() => setRedoRevealed(true)}><Eye size={18} />显示答案与解析</button> : <div className="redo-answer"><p className="detail-label right">正确答案</p><p>{current.correctAnswer}</p><p className="detail-label">关键思路</p><p>{current.correctSolution}</p>{currentModel && <details className="redo-model"><summary><ListChecks size={16} />按“{currentModel.title}”核对步骤 <ChevronRight size={15} /></summary><ol>{currentModel.steps.map((step, index) => <li key={`${currentModel.id}-redo-${index}`}>{index + 1}. {step}</li>)}</ol><p><b>作答模板：</b>{currentModel.answerTemplate}</p></details>}<div className="grade-actions"><button className="wrong-button" onClick={() => gradeRedo(false)}><X size={18} />仍然不会</button><button className="right-button" onClick={() => gradeRedo(true)}><Check size={18} />这次答对了</button></div></div>}
         </article>
       </section>}
     </div>
@@ -485,6 +542,7 @@ function App() {
       <div className="page-content">
         {view === 'home' && renderHome()}
         {view === 'notebook' && renderNotebook()}
+        {view === 'models' && renderModels()}
         {view === 'redo' && renderRedo()}
         {view === 'settings' && renderSettings()}
       </div>

@@ -31,6 +31,7 @@ export const sampleItems: ErrorItem[] = [
     updatedAt: daysAgo(2),
     lastReviewedAt: daysAgo(2),
     analysisMode: 'ai',
+    solutionModelId: 'math-equation',
   },
   {
     id: 'demo-chinese-1',
@@ -58,6 +59,7 @@ export const sampleItems: ErrorItem[] = [
     createdAt: daysAgo(4),
     updatedAt: daysAgo(4),
     analysisMode: 'local',
+    solutionModelId: 'cn-function',
   },
   {
     id: 'demo-english-1',
@@ -86,5 +88,6 @@ export const sampleItems: ErrorItem[] = [
     updatedAt: daysAgo(1),
     lastReviewedAt: daysAgo(1),
     analysisMode: 'ai',
+    solutionModelId: 'en-tense-voice',
   },
 ]

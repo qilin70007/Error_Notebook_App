@@ -40,6 +40,7 @@ export interface ErrorItem {
   updatedAt: string
   lastReviewedAt?: string
   analysisMode: 'local' | 'ai'
+  solutionModelId?: string
 }
 
 export interface ErrorDraft {
@@ -73,7 +74,25 @@ export interface AiSettings {
   model: string
 }
 
-export type ViewKey = 'home' | 'notebook' | 'redo' | 'settings'
+export interface SolutionModel {
+  id: string
+  subject: Subject
+  category: string
+  title: string
+  applicableTo: string[]
+  keywords: string[]
+  coreMethod: string
+  steps: string[]
+  answerTemplate: string
+  checks: string[]
+  example: {
+    question: string
+    outline: string
+  }
+  isGeneral?: boolean
+}
+
+export type ViewKey = 'home' | 'notebook' | 'models' | 'redo' | 'settings'
 
 export const SUBJECTS: Subject[] = ['语文', '数学', '英语']
 
