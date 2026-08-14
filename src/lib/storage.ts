@@ -1,5 +1,4 @@
 import type { AiSettings, ErrorItem } from '../types'
-import { sampleItems } from './sampleData'
 
 const ITEMS_KEY = 'huxue-error-items-v1'
 const SETTINGS_KEY = 'huxue-ai-settings-v1'
@@ -14,11 +13,11 @@ export const defaultAiSettings: AiSettings = {
 export function loadItems(): ErrorItem[] {
   try {
     const saved = localStorage.getItem(ITEMS_KEY)
-    if (!saved) return sampleItems
+    if (!saved) return []
     const parsed = JSON.parse(saved)
-    return Array.isArray(parsed) ? parsed : sampleItems
+    return Array.isArray(parsed) ? parsed : []
   } catch {
-    return sampleItems
+    return []
   }
 }
 

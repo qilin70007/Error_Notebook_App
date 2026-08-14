@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  BarChart3,
   BookOpen,
   BrainCircuit,
   Camera,
@@ -32,6 +31,7 @@ import {
 } from 'lucide-react'
 import { analyzeWithAi } from './lib/ai'
 import { analyzeLocally } from './lib/classifier'
+import { activeDaysInLastWeek, getDueItems, reviewStatusText } from './lib/reviewSchedule'
 import { getSolutionModelForItem, matchSolutionModel, modelsForSubject, solutionModels } from './lib/solutionModels'
 import {
   downloadBackup,
@@ -53,9 +53,8 @@ const subjectStyle: Record<Subject, { short: string; className: string }> = {
 }
 
 const navItems: Array<{ key: ViewKey; label: string; icon: typeof Home }> = [
-  { key: 'home', label: '学习概览', icon: Home },
+  { key: 'home', label: '今天', icon: Home },
   { key: 'notebook', label: '我的错题', icon: BookOpen },
-  { key: 'models', label: '解题模型库', icon: ListChecks },
   { key: 'redo', label: '重做练习', icon: RotateCcw },
   { key: 'settings', label: '设置与备份', icon: Settings },
 ]
@@ -134,6 +133,7 @@ function App() {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [draft, setDraft] = useState<ErrorDraft>(emptyDraft)
   const [isAnalyzing, setIsAnalyzing] = useState(false)
+  const [backgroundAnalyses, setBackgroundAnalyses] = useState(0)
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [subjectFilter, setSubjectFilter] = useState<Subject | '全部'>('全部')
@@ -145,6 +145,7 @@ function App() {
   const [redoQueue, setRedoQueue] = useState<ErrorItem[]>([])
   const [redoIndex, setRedoIndex] = useState(0)
   const [redoRevealed, setRedoRevealed] = useState(false)
+  const [showAdvanced, setShowAdvanced] = useState(false)
   const [modelQuery, setModelQuery] = useState('')
   const [modelSubject, setModelSubject] = useState<Subject | '全部'>('全部')
   const backupInput = useRef<HTMLInputElement>(null)
@@ -177,16 +178,17 @@ function App() {
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
   }, [items, query, subjectFilter, mistakeFilter])
 
+  const dueItems = useMemo(() => getDueItems(items), [items])
+
   const stats = useMemo(() => {
     const pending = items.filter((item) => !item.mastered).length
     const mastered = items.filter((item) => item.mastered).length
-    const reviewed = items.reduce((sum, item) => sum + item.reviewCount, 0)
     const weaknessMap = new Map<string, number>()
     items.filter((item) => !item.mastered).forEach((item) => {
       item.knowledgePoints.forEach((point) => weaknessMap.set(point, (weaknessMap.get(point) ?? 0) + 1))
     })
-    const weaknesses = [...weaknessMap.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4)
-    return { pending, mastered, reviewed, weaknesses }
+    const focus = [...weaknessMap.entries()].sort((a, b) => b[1] - a[1])[0]
+    return { pending, mastered, focus, activeDays: activeDaysInLastWeek(items) }
   }, [items])
 
   const filteredModels = useMemo(() => {
@@ -206,45 +208,46 @@ function App() {
   const openCreate = () => {
     setEditingId(null)
     setDraft(emptyDraft)
+    setShowAdvanced(false)
     setShowEditor(true)
   }
 
   const openEdit = (item: ErrorItem) => {
     setEditingId(item.id)
     setDraft(draftFromItem(item))
+    setShowAdvanced(true)
     setShowEditor(true)
   }
 
-  const submitDraft = async () => {
+  const submitDraft = () => {
     if (!draft.question.trim() && !draft.imageDataUrl) {
       notify('请填写题目文字或上传题目图片', 'error')
       return
     }
-    setIsAnalyzing(true)
-    try {
-      let analysis: AiAnalysis
-      let mode: 'local' | 'ai' = 'local'
-      if (settings.enabled && apiKey.trim()) {
-        try {
-          analysis = await analyzeWithAi(draft, settings, apiKey)
-          mode = 'ai'
-        } catch (error) {
-          analysis = analyzeLocally(draft)
-          notify(`在线 AI 暂不可用，已用本地规则完成整理：${error instanceof Error ? error.message : '未知错误'}`, 'error')
-        }
-      } else {
-        analysis = analyzeLocally(draft)
-      }
-
-      const previous = editingId ? items.find((item) => item.id === editingId) : undefined
-      const saved = createItem(draft, analysis, previous, mode)
-      setItems((current) => (previous ? current.map((item) => (item.id === previous.id ? saved : item)) : [saved, ...current]))
-      setShowEditor(false)
+    const previous = editingId ? items.find((item) => item.id === editingId) : undefined
+    const saved = createItem(draft, analyzeLocally(draft), previous, 'local')
+    setItems((current) => (previous ? current.map((item) => (item.id === previous.id ? saved : item)) : [saved, ...current]))
+    setShowEditor(false)
+    if (previous) {
       setView('notebook')
       setExpandedId(saved.id)
-      notify(previous ? '错题已更新并重新整理' : mode === 'ai' ? 'AI 已完成分析与举一反三' : '错题已自动整理')
-    } finally {
-      setIsAnalyzing(false)
+      notify('错题已更新')
+    } else {
+      setView('home')
+      setExpandedId(null)
+      notify('已保存，今天复习时再看')
+    }
+
+    if (settings.enabled && apiKey.trim()) {
+      setBackgroundAnalyses((count) => count + 1)
+      void analyzeWithAi(draft, settings, apiKey)
+        .then((analysis) => {
+          setItems((current) => current.map((entry) => entry.id === saved.id ? createItem(draft, analysis, entry, 'ai') : entry))
+        })
+        .catch(() => {
+          // 本地整理已经保存成功，在线增强失败不打断日常录题。
+        })
+        .finally(() => setBackgroundAnalyses((count) => Math.max(0, count - 1)))
     }
   }
 
@@ -289,16 +292,23 @@ function App() {
     }
   }
 
-  const startRedo = () => {
-    const candidates = items.filter((item) => !item.mastered && (redoSubject === '全部' || item.subject === redoSubject))
+  const beginRedo = (candidates: ErrorItem[], limit = 5) => {
     if (!candidates.length) {
       notify('当前筛选下没有待复习错题', 'error')
       return
     }
-    setRedoQueue([...candidates].sort(() => Math.random() - 0.5).slice(0, 10))
+    setRedoQueue([...candidates].sort(() => Math.random() - 0.5).slice(0, limit))
     setRedoIndex(0)
     setRedoRevealed(false)
+    setView('redo')
   }
+
+  const startTodayRedo = () => beginRedo(dueItems, 5)
+
+  const startExtraRedo = () => beginRedo(
+    items.filter((item) => !item.mastered && (redoSubject === '全部' || item.subject === redoSubject)),
+    5,
+  )
 
   const gradeRedo = (correct: boolean) => {
     const current = redoQueue[redoIndex]
@@ -307,7 +317,7 @@ function App() {
       ...current,
       reviewCount: current.reviewCount + 1,
       correctCount: nextCorrectCount,
-      mastered: nextCorrectCount >= 2,
+      mastered: nextCorrectCount >= 3,
       lastReviewedAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     }
@@ -336,52 +346,29 @@ function App() {
 
   const renderHome = () => (
     <div className="page-stack">
-      <section className="welcome-panel">
-        <div>
-          <p className="eyebrow">今天也向前一步</p>
-          <h1>把每一次出错，变成下一次得分。</h1>
-          <p>自动归类错因、匹配标准解题模型，再用重做真正关掉一道错题。</p>
+      <section className={`today-panel panel ${dueItems.length || !items.length ? '' : 'done'}`}>
+        <span className="today-icon">{!items.length ? <BookOpen /> : dueItems.length ? <Clock3 /> : <CheckCircle2 />}</span>
+        <div className="today-copy">
+          <p className="eyebrow">今日 5 分钟</p>
+          <h1>{!items.length ? '从第一道有代表性的错题开始' : dueItems.length ? `${Math.min(dueItems.length, 5)} 道题，现在重做最合适` : '今天已经完成，可以收工了'}</h1>
+          <p>{!items.length ? '不用补录以前的题。以后遇到真正值得再看的错误，拍张照片留下一句话即可。' : dueItems.length ? '系统只在该复习的日子提醒：当天、2 天后、1 周后。每天最多 5 题。' : '不需要为了打卡硬做题。遇到有代表性的错题，再顺手记下来。'}</p>
         </div>
-        <div className="welcome-actions"><button className="secondary large" onClick={() => setView('models')}><ListChecks size={19} />查看解题模型</button><button className="primary large" onClick={openCreate}><Plus size={19} />录入新错题</button></div>
+        <div className="today-actions">{dueItems.length > 0 && <button className="primary large" onClick={startTodayRedo}><RotateCcw size={18} />开始今日复习</button>}<button className={dueItems.length ? 'secondary' : 'primary'} onClick={openCreate}><Plus size={18} />记一道代表性错题</button></div>
       </section>
 
-      <section className="stat-grid">
-        <article className="stat-card"><span className="stat-icon green"><BookOpen /></span><div><strong>{items.length}</strong><span>错题总数</span></div></article>
-        <article className="stat-card"><span className="stat-icon amber"><Clock3 /></span><div><strong>{stats.pending}</strong><span>待复习</span></div></article>
-        <article className="stat-card"><span className="stat-icon blue"><CheckCircle2 /></span><div><strong>{stats.mastered}</strong><span>已掌握</span></div></article>
-        <article className="stat-card"><span className="stat-icon violet"><RotateCcw /></span><div><strong>{stats.reviewed}</strong><span>累计重做</span></div></article>
+      {items.length > 0 && <><section className="simple-stat-grid">
+        <article><strong>{stats.activeDays}</strong><span>本周使用天数</span><small>不要求连续打卡</small></article>
+        <article><strong>{stats.pending}</strong><span>还未掌握</span><small>按节奏慢慢消化</small></article>
+        <article><strong>{stats.mastered}</strong><span>已经掌握</span><small>连续 3 次独立做对</small></article>
       </section>
 
-      <section className="dashboard-grid">
-        <article className="panel subject-overview">
-          <div className="panel-heading"><div><p className="eyebrow">科目分布</p><h2>三科错题</h2></div><BarChart3 /></div>
-          <div className="subject-list">
-            {SUBJECTS.map((subject) => {
-              const count = items.filter((item) => item.subject === subject).length
-              const mastered = items.filter((item) => item.subject === subject && item.mastered).length
-              const percent = count ? Math.round((mastered / count) * 100) : 0
-              return <button key={subject} className="subject-row" onClick={() => { setSubjectFilter(subject); setView('notebook') }}>
-                <span className={`subject-badge ${subjectStyle[subject].className}`}>{subjectStyle[subject].short}</span>
-                <span className="subject-row-main"><strong>{subject}</strong><small>{count} 道 · 掌握率 {percent}%</small><span className="progress"><i style={{ width: `${percent}%` }} /></span></span>
-                <ChevronRight size={18} />
-              </button>
-            })}
-          </div>
-        </article>
+      <section className="weekly-focus panel">
+        <div><p className="eyebrow">本周只盯一个点</p>{stats.focus ? <><h2>{stats.focus[0]}</h2><p>{stats.focus[1]} 道相关错题还未掌握，不必同时解决所有问题。</p></> : <><h2>暂时没有明显薄弱点</h2><p>保持现在的节奏即可。</p></>}</div>
+        <div className="focus-actions">{stats.focus && <button className="secondary" onClick={() => { setQuery(stats.focus?.[0] ?? ''); setView('notebook') }}>查看相关错题</button>}<button className="text-button" onClick={() => { const focusSubject = items.find((item) => !item.mastered && item.knowledgePoints.includes(stats.focus?.[0] ?? ''))?.subject; setModelQuery(''); setModelSubject(focusSubject ?? '全部'); setView('models') }}>需要时查解题方法 <ChevronRight size={15} /></button></div>
+      </section></>}
 
-        <article className="panel weakness-panel">
-          <div className="panel-heading"><div><p className="eyebrow">智能聚焦</p><h2>当前薄弱点</h2></div><BrainCircuit /></div>
-          {stats.weaknesses.length ? <div className="weakness-list">
-            {stats.weaknesses.map(([point, count], index) => <div className="weakness" key={point}>
-              <span>{index + 1}</span><div><strong>{point}</strong><small>{count} 道待掌握错题</small></div>
-              <button onClick={() => { setQuery(point); setView('notebook') }}>查看</button>
-            </div>)}
-          </div> : <div className="empty-mini"><CheckCircle2 /><p>暂时没有待解决的薄弱点</p></div>}
-        </article>
-      </section>
-
-      <section className="panel recent-panel">
-        <div className="panel-heading"><div><p className="eyebrow">最近整理</p><h2>继续复盘</h2></div><button className="text-button" onClick={() => setView('notebook')}>查看全部 <ChevronRight size={16} /></button></div>
+      {items.length > 0 && <section className="panel recent-panel">
+        <div className="panel-heading"><div><p className="eyebrow">最近记录</p><h2>只保存值得再看的题</h2></div><button className="text-button" onClick={() => setView('notebook')}>全部错题 <ChevronRight size={16} /></button></div>
         <div className="recent-grid">
           {items.slice(0, 3).map((item) => <button className="recent-card" key={item.id} onClick={() => { setView('notebook'); setExpandedId(item.id) }}>
             <span className={`subject-badge ${subjectStyle[item.subject].className}`}>{subjectStyle[item.subject].short}</span>
@@ -389,7 +376,7 @@ function App() {
             <ChevronRight size={17} />
           </button>)}
         </div>
-      </section>
+      </section>}
     </div>
   )
 
@@ -397,7 +384,7 @@ function App() {
     const allVisibleSelected = filteredItems.length > 0 && filteredItems.every((item) => selected.has(item.id))
     return <div className="page-stack">
       <section className="page-title-row">
-        <div><p className="eyebrow">错题档案</p><h1>我的错题</h1><p>共 {filteredItems.length} 道，点开卡片查看错因与变式题。</p></div>
+        <div><p className="eyebrow">少而有用</p><h1>我的错题</h1><p>只保留有代表性的题，重点看“错在哪、怎么做、下次注意什么”。</p></div>
         <div className="title-actions"><button className="secondary" onClick={exportItems}><FileDown size={18} />{selected.size ? `导出已选 ${selected.size} 道` : '导出当前结果'}</button><button className="primary" onClick={openCreate}><Plus size={18} />录入错题</button></div>
       </section>
       <section className="toolbar panel">
@@ -412,6 +399,7 @@ function App() {
             const expanded = expandedId === item.id
             const solutionModel = getSolutionModelForItem(item)
             const automaticModel = matchSolutionModel(item.subject, [item.title, item.question, item.correctSolution, item.explanation, ...item.knowledgePoints, ...item.tags].join(' '))
+            const reviewStatus = reviewStatusText(item)
             return <article className={`error-card ${expanded ? 'expanded' : ''}`} key={item.id}>
               <div className="error-card-summary">
                 <input aria-label={`选择${item.title}`} type="checkbox" checked={selected.has(item.id)} onChange={() => setSelected((current) => { const next = new Set(current); next.has(item.id) ? next.delete(item.id) : next.add(item.id); return next })} />
@@ -421,7 +409,7 @@ function App() {
                   <small>{item.source} · {formatDate(item.updatedAt)}</small>
                   <span className="tag-row"><em>{item.mistakeType}</em>{item.knowledgePoints.map((point) => <em key={point}>{point}</em>)}</span>
                 </button>
-                <span className={`status-pill ${item.mastered ? 'done' : ''}`}>{item.mastered ? '已掌握' : '待复习'}</span>
+                <span className={`status-pill ${item.mastered ? 'done' : reviewStatus === '今天复习' ? 'due' : ''}`}>{reviewStatus}</span>
                 <ChevronRight className={expanded ? 'turn' : ''} size={19} />
               </div>
               {expanded && <div className="error-detail">
@@ -430,21 +418,25 @@ function App() {
                   <div><p className="detail-label wrong">我的答案</p><p>{item.studentAnswer || '未记录'}</p></div>
                   <div><p className="detail-label right">正确答案</p><p>{item.correctAnswer}</p></div>
                 </div>
-                <div className="analysis-box"><div className="analysis-title"><BrainCircuit size={20} /><strong>{item.analysisMode === 'ai' ? 'AI 错因分析' : '本地错因分析'}</strong></div><p><b>错误根源：</b>{item.rootCause}</p><p><b>思路讲解：</b>{item.explanation}</p><p><b>改进动作：</b>{item.improvementAdvice}</p></div>
-                <div className="solution-model-box">
-                  <div className="solution-model-heading"><div><ListChecks size={20} /><span><small>标准解题模型 · {solutionModel.category}</small><strong>{solutionModel.title}</strong></span></div><select aria-label="切换标准解题模型" value={item.solutionModelId ?? ''} onChange={(event) => setItems((current) => current.map((entry) => entry.id === item.id ? { ...entry, solutionModelId: event.target.value || undefined, updatedAt: new Date().toISOString() } : entry))}><option value="">自动匹配：{automaticModel.title}</option>{modelsForSubject(item.subject).map((model) => <option value={model.id} key={model.id}>{model.title}</option>)}</select></div>
-                  <p className="model-core"><b>核心方法：</b>{solutionModel.coreMethod}</p>
-                  <ol>{solutionModel.steps.map((step, index) => <li key={`${solutionModel.id}-detail-${index}`}><span>{index + 1}</span><p>{step}</p></li>)}</ol>
-                  <div className="model-template"><b>作答模板</b><p>{solutionModel.answerTemplate}</p></div>
-                  <div className="model-checks"><b>完成后检查：</b>{solutionModel.checks.map((check) => <span key={check}><Check size={13} />{check}</span>)}</div>
-                  <button className="model-library-link" onClick={() => { setModelSubject(item.subject); setModelQuery(solutionModel.title); setView('models') }}>在模型库中查看完整示例 <ChevronRight size={15} /></button>
-                </div>
-                <div className="variants"><p className="detail-label"><Sparkles size={15} /> 举一反三</p>{item.variants.map((variant, index) => <details key={`${item.id}-variant-${index}`}><summary><span>{index + 1}</span>{variant.question}</summary><div><p><b>提示：</b>{variant.hint}</p><p><b>答案：</b>{variant.answer}</p></div></details>)}</div>
+                <div className="analysis-box"><div className="analysis-title"><BrainCircuit size={20} /><strong>这道题只记 3 件事</strong></div><div className="recap-grid"><div><span>1</span><p><b>错在哪里</b>{item.rootCause}</p></div><div><span>2</span><p><b>正确做法</b>{item.correctSolution}</p></div><div><span>3</span><p><b>下次提醒</b>{item.improvementAdvice}</p></div></div>{item.explanation && <details className="explanation-more"><summary>需要时查看详细讲解</summary><p>{item.explanation}</p></details>}</div>
+                <details className="low-frequency-section">
+                  <summary><span><ListChecks size={17} />标准方法：{solutionModel.title}</span><ChevronRight size={17} /></summary>
+                  <div className="solution-model-box">
+                    <div className="solution-model-heading"><div><ListChecks size={20} /><span><small>标准解题模型 · {solutionModel.category}</small><strong>{solutionModel.title}</strong></span></div><select aria-label="切换标准解题模型" value={item.solutionModelId ?? ''} onChange={(event) => setItems((current) => current.map((entry) => entry.id === item.id ? { ...entry, solutionModelId: event.target.value || undefined, updatedAt: new Date().toISOString() } : entry))}><option value="">自动匹配：{automaticModel.title}</option>{modelsForSubject(item.subject).map((model) => <option value={model.id} key={model.id}>{model.title}</option>)}</select></div>
+                    <p className="model-core"><b>核心方法：</b>{solutionModel.coreMethod}</p>
+                    <ol>{solutionModel.steps.map((step, index) => <li key={`${solutionModel.id}-detail-${index}`}><span>{index + 1}</span><p>{step}</p></li>)}</ol>
+                    <div className="model-template"><b>作答模板</b><p>{solutionModel.answerTemplate}</p></div>
+                    <div className="model-checks"><b>完成后检查：</b>{solutionModel.checks.map((check) => <span key={check}><Check size={13} />{check}</span>)}</div>
+                    <button className="model-library-link" onClick={() => { setModelSubject(item.subject); setModelQuery(solutionModel.title); setView('models') }}>查看完整方法库 <ChevronRight size={15} /></button>
+                  </div>
+                </details>
+                {item.variants.length > 0 && <details className="low-frequency-section">
+                  <summary><span><Sparkles size={17} />举一反三 · {item.variants.length} 道</span><ChevronRight size={17} /></summary>
+                  <div className="variants">{item.variants.map((variant, index) => <details key={`${item.id}-variant-${index}`}><summary><span>{index + 1}</span>{variant.question}</summary><div><p><b>提示：</b>{variant.hint}</p><p><b>答案：</b>{variant.answer}</p></div></details>)}</div>
+                </details>}
                 <div className="card-actions">
-                  <button onClick={() => setItems((current) => current.map((entry) => entry.id === item.id ? { ...entry, mastered: !entry.mastered, updatedAt: new Date().toISOString() } : entry))}><Check size={16} />{item.mastered ? '改为待复习' : '标记已掌握'}</button>
                   <button onClick={() => openEdit(item)}><Edit3 size={16} />编辑</button>
-                  <button onClick={() => reanalyze(item)}><Sparkles size={16} />AI 重新分析</button>
-                  <button className="danger" onClick={() => removeItem(item.id)}><Trash2 size={16} />删除</button>
+                  <details className="card-more"><summary>更多</summary><div><button onClick={() => setItems((current) => current.map((entry) => entry.id === item.id ? { ...entry, mastered: !entry.mastered, correctCount: entry.mastered ? 0 : 3, updatedAt: new Date().toISOString() } : entry))}><Check size={16} />{item.mastered ? '恢复复习' : '直接标记掌握'}</button><button onClick={() => reanalyze(item)}><Sparkles size={16} />AI 重新分析</button><button className="danger" onClick={() => removeItem(item.id)}><Trash2 size={16} />删除</button></div></details>
                 </div>
               </div>}
             </article>
@@ -481,19 +473,19 @@ function App() {
   const renderRedo = () => {
     const current = redoQueue[redoIndex]
     const currentModel = current ? getSolutionModelForItem(current) : null
-    if (redoQueue.length && redoIndex >= redoQueue.length) return <div className="page-stack"><section className="redo-finish panel"><span><CheckCircle2 /></span><h1>本轮重做完成</h1><p>连续答对 2 次的错题会自动标记为已掌握。不要追求一次全对，稳定地关掉错题更重要。</p><div><button className="secondary" onClick={() => setView('home')}>查看学习概览</button><button className="primary" onClick={() => { setRedoQueue([]); startRedo() }}>再练一组</button></div></section></div>
+    if (redoQueue.length && redoIndex >= redoQueue.length) return <div className="page-stack"><section className="redo-finish panel"><span><CheckCircle2 /></span><h1>今天的复习完成了</h1><p>做错的题明天再来；做对的题会在 2 天后、1 周后再次出现。连续 3 次独立做对后自动掌握。</p><div><button className="primary" onClick={() => { setRedoQueue([]); setView('home') }}>回到今天</button></div></section></div>
     return <div className="page-stack">
-      <section className="page-title-row"><div><p className="eyebrow">主动回忆</p><h1>重做练习</h1><p>先独立作答，再展开答案；连续答对 2 次视为掌握。</p></div><button className="secondary" onClick={async () => { try { const { exportRedoDocx } = await import('./lib/exportDocx'); await exportRedoDocx(items.filter((item) => !item.mastered)); notify('DOCX 重做卷已生成') } catch (error) { notify(error instanceof Error ? error.message : '导出失败', 'error') } }}><Printer size={18} />打印全部待复习题</button></section>
+      <section className="page-title-row"><div><p className="eyebrow">每天最多 5 题</p><h1>今日重做</h1><p>先独立完成，再看答案；不用一次清空所有错题。</p></div></section>
       {!current ? <section className="redo-start panel">
-        <span className="hero-icon"><RotateCcw /></span><h2>开始一轮错题重做</h2><p>系统将从未掌握题目中随机抽取最多 10 题，不显示原答案。</p>
-        <div className="subject-pills"><button className={redoSubject === '全部' ? 'active' : ''} onClick={() => setRedoSubject('全部')}>全部</button>{SUBJECTS.map((subject) => <button className={redoSubject === subject ? 'active' : ''} key={subject} onClick={() => setRedoSubject(subject)}>{subject}<small>{items.filter((item) => !item.mastered && item.subject === subject).length}</small></button>)}</div>
-        <button className="primary large" onClick={startRedo}>开始重做 <ChevronRight size={18} /></button>
+        <span className="hero-icon">{dueItems.length ? <RotateCcw /> : <CheckCircle2 />}</span><h2>{dueItems.length ? `今天有 ${Math.min(dueItems.length, 5)} 道题` : '今天没有到期的错题'}</h2><p>{dueItems.length ? '按安排重做即可，大约 5 分钟。' : '可以安心休息，系统会在合适的时间提醒。'}</p>
+        {dueItems.length > 0 && <button className="primary large" onClick={startTodayRedo}>开始今日复习 <ChevronRight size={18} /></button>}
+        <details className="extra-practice"><summary>我想额外练几道 <ChevronRight size={15} /></summary><div><div className="subject-pills"><button className={redoSubject === '全部' ? 'active' : ''} onClick={() => setRedoSubject('全部')}>全部</button>{SUBJECTS.map((subject) => <button className={redoSubject === subject ? 'active' : ''} key={subject} onClick={() => setRedoSubject(subject)}>{subject}<small>{items.filter((item) => !item.mastered && item.subject === subject).length}</small></button>)}</div><div className="extra-actions"><button className="secondary" onClick={startExtraRedo}>额外练习 5 题</button><button className="text-button" onClick={async () => { try { const { exportRedoDocx } = await import('./lib/exportDocx'); await exportRedoDocx(items.filter((item) => !item.mastered)); notify('DOCX 重做卷已生成') } catch (error) { notify(error instanceof Error ? error.message : '导出失败', 'error') } }}><Printer size={16} />打印重做卷</button></div></div></details>
       </section> : <section className="redo-session">
         <div className="redo-progress"><span>第 {redoIndex + 1} / {redoQueue.length} 题</span><div><i style={{ width: `${((redoIndex + 1) / redoQueue.length) * 100}%` }} /></div><em>{current.subject} · {current.knowledgePoints[0]}</em></div>
         <article className="redo-card panel">
           <div className="redo-question"><span className={`subject-badge ${subjectStyle[current.subject].className}`}>{subjectStyle[current.subject].short}</span><div><h2>{current.title}</h2><p>{current.question || '请根据题目图片作答。'}</p>{current.imageDataUrl && <img src={current.imageDataUrl} alt="错题原图" />}</div></div>
           <div className="paper-lines"><span /><span /><span /><span /></div>
-          {!redoRevealed ? <button className="secondary reveal" onClick={() => setRedoRevealed(true)}><Eye size={18} />显示答案与解析</button> : <div className="redo-answer"><p className="detail-label right">正确答案</p><p>{current.correctAnswer}</p><p className="detail-label">关键思路</p><p>{current.correctSolution}</p>{currentModel && <details className="redo-model"><summary><ListChecks size={16} />按“{currentModel.title}”核对步骤 <ChevronRight size={15} /></summary><ol>{currentModel.steps.map((step, index) => <li key={`${currentModel.id}-redo-${index}`}>{index + 1}. {step}</li>)}</ol><p><b>作答模板：</b>{currentModel.answerTemplate}</p></details>}<div className="grade-actions"><button className="wrong-button" onClick={() => gradeRedo(false)}><X size={18} />仍然不会</button><button className="right-button" onClick={() => gradeRedo(true)}><Check size={18} />这次答对了</button></div></div>}
+          {!redoRevealed ? <button className="secondary reveal" onClick={() => setRedoRevealed(true)}><Eye size={18} />做完了，看答案</button> : <div className="redo-answer"><p className="detail-label right">正确答案</p><p>{current.correctAnswer}</p><p className="detail-label">关键思路</p><p>{current.correctSolution}</p>{currentModel && <details className="redo-model"><summary><ListChecks size={16} />需要时核对“{currentModel.title}” <ChevronRight size={15} /></summary><ol>{currentModel.steps.map((step, index) => <li key={`${currentModel.id}-redo-${index}`}>{index + 1}. {step}</li>)}</ol><p><b>作答模板：</b>{currentModel.answerTemplate}</p></details>}<div className="grade-actions"><button className="wrong-button" onClick={() => gradeRedo(false)}><X size={18} />还没独立做出</button><button className="right-button" onClick={() => gradeRedo(true)}><Check size={18} />独立做对了</button></div></div>}
         </article>
       </section>}
     </div>
@@ -504,7 +496,7 @@ function App() {
       <section className="page-title-row"><div><p className="eyebrow">数据与能力</p><h1>设置与备份</h1><p>AI 是增强项；即使不开启，错题本仍可离线使用。</p></div></section>
       <section className="settings-grid">
         <article className="panel setting-card wide">
-          <div className="setting-heading"><span className="stat-icon violet"><Sparkles /></span><div><h2>AI 自动分析</h2><p>识别知识点、定位根因，并生成有答案的同类变式题。</p></div><label className="switch"><input type="checkbox" checked={settings.enabled} onChange={(event) => setSettings({ ...settings, enabled: event.target.checked })} /><span /></label></div>
+          <div className="setting-heading"><span className="stat-icon violet"><Sparkles /></span><div><h2>AI 自动分析</h2><p>错题先立即保存，AI 在后台补充错因、方法和变式题，不耽误继续使用。</p></div><label className="switch"><input type="checkbox" checked={settings.enabled} onChange={(event) => setSettings({ ...settings, enabled: event.target.checked })} /><span /></label></div>
           <div className="settings-form">
             <label><span>Responses API 地址</span><input value={settings.endpoint} onChange={(event) => setSettings({ ...settings, endpoint: event.target.value })} placeholder="https://api.openai.com/v1/responses" /></label>
             <label><span>模型</span><input value={settings.model} onChange={(event) => setSettings({ ...settings, model: event.target.value })} placeholder="gpt-5.6-luna" /></label>
@@ -532,13 +524,13 @@ function App() {
   return <div className="app-shell">
     <aside className={mobileNav ? 'mobile-open' : ''}>
       <div className="brand"><span><BookOpen /></span><div><strong>沪学错题本</strong><small>知错 · 会改 · 真掌握</small></div><button className="mobile-close" onClick={() => setMobileNav(false)}><X /></button></div>
-      <nav>{navItems.map((entry) => { const Icon = entry.icon; return <button key={entry.key} className={view === entry.key ? 'active' : ''} onClick={() => { setView(entry.key); setMobileNav(false) }}><Icon size={20} /><span>{entry.label}</span>{entry.key === 'notebook' && <em>{items.length}</em>}</button> })}</nav>
-      <div className="sidebar-tip"><Sparkles size={19} /><div><strong>复习建议</strong><p>今天先重做 {Math.min(stats.pending, 5)} 道未掌握错题。</p></div></div>
+      <nav>{navItems.map((entry) => { const Icon = entry.icon; return <button key={entry.key} className={view === entry.key ? 'active' : ''} onClick={() => { if (entry.key === 'redo' && redoIndex >= redoQueue.length) setRedoQueue([]); setView(entry.key); setMobileNav(false) }}><Icon size={20} /><span>{entry.label}</span>{entry.key === 'notebook' && <em>{items.length}</em>}</button> })}</nav>
+      <div className="sidebar-tip"><Sparkles size={19} /><div><strong>{dueItems.length ? `今天 ${Math.min(dueItems.length, 5)} 道` : '今天已完成'}</strong><p>{dueItems.length ? '用 5 分钟重做，不必一次清空。' : '没有到期题目就休息。'}</p></div></div>
       <div className="sidebar-footer">本地优先存储 · v0.1.0</div>
     </aside>
     {mobileNav && <button className="nav-backdrop" onClick={() => setMobileNav(false)} />}
     <main>
-      <header className="topbar"><button className="menu-button" onClick={() => setMobileNav(true)}><Menu /></button><div><span>{new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' }).format(new Date())}</span><strong>晚上好，继续把薄弱点变成得分点。</strong></div><button className="quick-add" onClick={openCreate}><Plus size={18} /><span>录入错题</span></button></header>
+      <header className="topbar"><button className="menu-button" onClick={() => setMobileNav(true)}><Menu /></button><div><span>{new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' }).format(new Date())}</span><strong>今天只做一小步。</strong></div><button className="quick-add" onClick={openCreate}><Plus size={18} /><span>记错题</span></button></header>
       <div className="page-content">
         {view === 'home' && renderHome()}
         {view === 'notebook' && renderNotebook()}
@@ -551,31 +543,34 @@ function App() {
     {showEditor && <div className="modal-layer" role="dialog" aria-modal="true" aria-label={editingId ? '编辑错题' : '录入错题'}>
       <button className="modal-backdrop" onClick={() => !isAnalyzing && setShowEditor(false)} />
       <section className="editor-modal">
-        <div className="modal-heading"><div><p className="eyebrow">{editingId ? '修改档案' : '新增错题'}</p><h2>{editingId ? '编辑并重新整理' : '把今天的错误留下来'}</h2></div><button onClick={() => setShowEditor(false)} disabled={isAnalyzing}><X /></button></div>
+        <div className="modal-heading"><div><p className="eyebrow">{editingId ? '修改错题' : '30 秒录入'}</p><h2>{editingId ? '改一改这道题' : '记一道值得再看的错题'}</h2></div><button onClick={() => setShowEditor(false)} disabled={isAnalyzing}><X /></button></div>
         <div className="editor-body">
-          <div className="form-grid thirds">
-            <label><span>科目</span><select value={draft.subject} onChange={(event) => setDraft({ ...draft, subject: event.target.value as ErrorDraft['subject'] })}><option>智能判断</option>{SUBJECTS.map((subject) => <option key={subject}>{subject}</option>)}</select></label>
-            <label><span>年级</span><select value={draft.grade} onChange={(event) => setDraft({ ...draft, grade: event.target.value })}>{['六年级', '七年级', '八年级', '九年级'].map((grade) => <option key={grade}>{grade}</option>)}</select></label>
-            <label><span>来源</span><input value={draft.source} onChange={(event) => setDraft({ ...draft, source: event.target.value })} placeholder="如：期中考试、作业" /></label>
-          </div>
-          <label className="form-field"><span>标题（可留空自动生成）</span><input value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} placeholder="如：一次方程去括号" /></label>
-          <label className="form-field"><span>原题文字</span><textarea rows={4} value={draft.question} onChange={(event) => setDraft({ ...draft, question: event.target.value })} placeholder="粘贴或输入题目；也可以只上传清晰照片。" /></label>
+          <div className="quick-capture-note"><CheckCircle2 size={18} /><p><b>不用抄整题。</b>拍清楚题目，再用一句话记下错在哪里，就够了。</p></div>
+          <label className="form-field subject-field"><span>科目</span><select value={draft.subject} onChange={(event) => setDraft({ ...draft, subject: event.target.value as ErrorDraft['subject'] })}><option>智能判断</option>{SUBJECTS.map((subject) => <option key={subject}>{subject}</option>)}</select><small>只拍照时建议手动选科目</small></label>
+          <label className="form-field"><span>题目文字（有照片可不填）</span><textarea rows={3} value={draft.question} onChange={(event) => setDraft({ ...draft, question: event.target.value })} placeholder="粘贴题目，或只输入关键条件" /></label>
           <div className="image-upload-row">
-            <label className="image-upload"><Camera size={20} /><span>{draft.imageDataUrl ? '更换题目图片' : '拍照 / 上传题目图片（≤2MB）'}</span><input hidden type="file" accept="image/png,image/jpeg,image/webp" capture="environment" onChange={(event) => { const file = event.target.files?.[0]; if (!file) return; if (file.size > 2 * 1024 * 1024) { notify('图片请控制在 2MB 以内，建议拍照后裁剪题目区域', 'error'); return } const reader = new FileReader(); reader.onload = () => setDraft((current) => ({ ...current, imageDataUrl: String(reader.result) })); reader.readAsDataURL(file) }} /></label>
+            <label className="image-upload"><Camera size={20} /><span>{draft.imageDataUrl ? '更换题目照片' : '拍照记题（最省事）'}</span><input hidden type="file" accept="image/png,image/jpeg,image/webp" capture="environment" onChange={(event) => { const file = event.target.files?.[0]; if (!file) return; if (file.size > 2 * 1024 * 1024) { notify('图片请控制在 2MB 以内，建议拍照后裁剪题目区域', 'error'); return } const reader = new FileReader(); reader.onload = () => setDraft((current) => ({ ...current, imageDataUrl: String(reader.result) })); reader.readAsDataURL(file) }} /></label>
             {draft.imageDataUrl && <div className="image-preview"><img src={draft.imageDataUrl} alt="题目预览" /><button onClick={() => setDraft({ ...draft, imageDataUrl: undefined })}><X size={15} /></button></div>}
           </div>
-          <div className="form-grid">
-            <label className="form-field"><span>我的错误答案</span><textarea rows={3} value={draft.studentAnswer} onChange={(event) => setDraft({ ...draft, studentAnswer: event.target.value })} placeholder="记录当时是怎么答的" /></label>
-            <label className="form-field"><span>正确答案（可留空）</span><textarea rows={3} value={draft.correctAnswer} onChange={(event) => setDraft({ ...draft, correctAnswer: event.target.value })} placeholder="有标准答案时建议填写" /></label>
-          </div>
-          <label className="form-field"><span>我觉得错在哪里（可留空）</span><input value={draft.errorHint} onChange={(event) => setDraft({ ...draft, errorHint: event.target.value })} placeholder="如：看漏条件、公式记错、不会做……" /></label>
-          <div className="analysis-choice"><span className={settings.enabled && apiKey ? 'online' : ''}>{settings.enabled && apiKey ? <Sparkles size={16} /> : <BrainCircuit size={16} />}{settings.enabled && apiKey ? `将使用 ${settings.model} 深度分析` : '将使用本地规则离线整理'}</span>{(!settings.enabled || !apiKey) && <button onClick={() => { setShowEditor(false); setView('settings') }}>配置 AI</button>}</div>
+          <label className="form-field"><span>错在哪里（一句话，可不填）</span><input value={draft.errorHint} onChange={(event) => setDraft({ ...draft, errorHint: event.target.value })} placeholder="如：看漏条件、去括号漏乘、不会找依据" /></label>
+          <details className="advanced-fields" open={showAdvanced} onToggle={(event) => setShowAdvanced(event.currentTarget.open)}><summary>补充信息（平时可以不填） <ChevronRight size={16} /></summary><div>
+            <div className="form-grid thirds">
+              <label><span>年级</span><select value={draft.grade} onChange={(event) => setDraft({ ...draft, grade: event.target.value })}>{['六年级', '七年级', '八年级', '九年级'].map((grade) => <option key={grade}>{grade}</option>)}</select></label>
+              <label><span>来源</span><input value={draft.source} onChange={(event) => setDraft({ ...draft, source: event.target.value })} placeholder="作业、周练……" /></label>
+              <label><span>标题</span><input value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} placeholder="留空自动生成" /></label>
+            </div>
+            <div className="form-grid">
+              <label className="form-field"><span>我的错误答案</span><textarea rows={2} value={draft.studentAnswer} onChange={(event) => setDraft({ ...draft, studentAnswer: event.target.value })} placeholder="需要对比时再填" /></label>
+              <label className="form-field"><span>正确答案</span><textarea rows={2} value={draft.correctAnswer} onChange={(event) => setDraft({ ...draft, correctAnswer: event.target.value })} placeholder="手边有答案时再填" /></label>
+            </div>
+          </div></details>
+          <div className="analysis-choice"><span className={settings.enabled && apiKey ? 'online' : ''}>{settings.enabled && apiKey ? <Sparkles size={16} /> : <BrainCircuit size={16} />}{settings.enabled && apiKey ? '保存后自动分析整理' : '离线也能自动分类并安排复习'}</span></div>
         </div>
-        <div className="modal-footer"><button className="secondary" onClick={() => setShowEditor(false)} disabled={isAnalyzing}>取消</button><button className="primary" onClick={submitDraft} disabled={isAnalyzing}>{isAnalyzing ? <><LoaderCircle className="spin" size={18} />正在分析整理…</> : <><Sparkles size={18} />保存并智能整理</>}</button></div>
+        <div className="modal-footer"><button className="secondary" onClick={() => setShowEditor(false)} disabled={isAnalyzing}>取消</button><button className="primary" onClick={submitDraft} disabled={isAnalyzing}>{isAnalyzing ? <><LoaderCircle className="spin" size={18} />正在整理…</> : <><Check size={18} />保存错题</>}</button></div>
       </section>
     </div>}
 
-    {isAnalyzing && !showEditor && <div className="global-loading"><LoaderCircle className="spin" /><span>AI 正在分析错因与变式题…</span></div>}
+    {(isAnalyzing || backgroundAnalyses > 0) && !showEditor && <div className="global-loading"><LoaderCircle className="spin" /><span>{backgroundAnalyses > 0 ? 'AI 正在后台补充分析，不影响继续使用' : 'AI 正在更新分析…'}</span></div>}
     {toast && <div className={`toast ${toast.kind}`}>
       {toast.kind === 'ok' ? <CheckCircle2 size={19} /> : <CircleAlert size={19} />}<span>{toast.text}</span>
     </div>}
