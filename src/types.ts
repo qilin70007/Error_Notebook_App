@@ -92,7 +92,22 @@ export interface SolutionModel {
   isGeneral?: boolean
 }
 
-export type ViewKey = 'home' | 'notebook' | 'models' | 'redo' | 'settings'
+export interface LearningPracticeRecord {
+  id: string
+  topicId: string
+  date: string
+  checkedItems: string[]
+  note: string
+  completedAt: string
+}
+
+export interface LearningProgress {
+  activeTopicId?: string
+  activeStartedAt?: string
+  records: LearningPracticeRecord[]
+}
+
+export type ViewKey = 'home' | 'notebook' | 'methods' | 'models' | 'redo' | 'settings'
 
 export const SUBJECTS: Subject[] = ['语文', '数学', '英语']
 

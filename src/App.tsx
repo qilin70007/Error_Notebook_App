@@ -14,6 +14,7 @@ import {
   EyeOff,
   FileDown,
   Filter,
+  GraduationCap,
   Home,
   ListChecks,
   LoaderCircle,
@@ -29,17 +30,22 @@ import {
   Upload,
   X,
 } from 'lucide-react'
+import { LearningMethodsPage } from './components/LearningMethodsPage'
 import { analyzeWithAi } from './lib/ai'
 import { analyzeLocally } from './lib/classifier'
+import { practicedOnDate, roundProgressForTopic } from './lib/learningProgress'
+import { getLearningTopic, type LearningAppAction } from './lib/learningMethods'
 import { activeDaysInLastWeek, getDueItems, reviewStatusText } from './lib/reviewSchedule'
 import { getSolutionModelForItem, matchSolutionModel, modelsForSubject, solutionModels } from './lib/solutionModels'
 import {
   downloadBackup,
   loadItems,
+  loadLearningProgress,
   loadSessionApiKey,
   loadSettings,
   parseBackup,
   saveItems,
+  saveLearningProgress,
   saveSessionApiKey,
   saveSettings,
 } from './lib/storage'
@@ -55,6 +61,7 @@ const subjectStyle: Record<Subject, { short: string; className: string }> = {
 const navItems: Array<{ key: ViewKey; label: string; icon: typeof Home }> = [
   { key: 'home', label: '今天', icon: Home },
   { key: 'notebook', label: '我的错题', icon: BookOpen },
+  { key: 'methods', label: '方法训练', icon: GraduationCap },
   { key: 'redo', label: '重做练习', icon: RotateCcw },
   { key: 'settings', label: '设置与备份', icon: Settings },
 ]
@@ -125,6 +132,7 @@ function formatDate(value: string): string {
 
 function App() {
   const [items, setItems] = useState<ErrorItem[]>(loadItems)
+  const [learningProgress, setLearningProgress] = useState(loadLearningProgress)
   const [settings, setSettings] = useState(loadSettings)
   const [apiKey, setApiKey] = useState(loadSessionApiKey)
   const [view, setView] = useState<ViewKey>('home')
@@ -156,6 +164,7 @@ function App() {
     }
   }, [items])
   useEffect(() => saveSettings(settings), [settings])
+  useEffect(() => saveLearningProgress(learningProgress), [learningProgress])
   useEffect(() => saveSessionApiKey(apiKey), [apiKey])
   useEffect(() => {
     if (!toast) return
@@ -179,6 +188,9 @@ function App() {
   }, [items, query, subjectFilter, mistakeFilter])
 
   const dueItems = useMemo(() => getDueItems(items), [items])
+  const activeLearningTopic = getLearningTopic(learningProgress.activeTopicId)
+  const activeLearningCount = activeLearningTopic ? roundProgressForTopic(learningProgress, activeLearningTopic.id) : 0
+  const practicedLearningToday = activeLearningTopic ? Boolean(practicedOnDate(learningProgress, activeLearningTopic.id)) : false
 
   const stats = useMemo(() => {
     const pending = items.filter((item) => !item.mastered).length
@@ -210,6 +222,29 @@ function App() {
     setDraft(emptyDraft)
     setShowAdvanced(false)
     setShowEditor(true)
+  }
+
+  const handleLearningAction = (action: LearningAppAction, subject?: Subject | '通用') => {
+    const targetSubject = subject && subject !== '通用' ? subject : undefined
+    if (action === 'new-error') {
+      openCreate()
+      if (targetSubject) setDraft({ ...emptyDraft, subject: targetSubject })
+      return
+    }
+    if (action === 'notebook') {
+      if (targetSubject) setSubjectFilter(targetSubject)
+      setView('notebook')
+      return
+    }
+    if (action === 'redo') {
+      setRedoQueue([])
+      setRedoSubject(targetSubject ?? '全部')
+      setView('redo')
+      return
+    }
+    setModelQuery('')
+    setModelSubject(targetSubject ?? '全部')
+    setView('models')
   }
 
   const openEdit = (item: ErrorItem) => {
@@ -336,8 +371,9 @@ function App() {
     if (!file) return
     try {
       const imported = await parseBackup(file)
-      if (!window.confirm(`将导入 ${imported.length} 道错题并覆盖当前数据，是否继续？`)) return
-      setItems(imported)
+      if (!window.confirm(`将导入 ${imported.items.length} 道错题，并恢复学习方法练习记录，是否继续？`)) return
+      setItems(imported.items)
+      setLearningProgress(imported.learningProgress)
       notify('备份已恢复')
     } catch (error) {
       notify(error instanceof Error ? error.message : '导入失败', 'error')
@@ -354,6 +390,12 @@ function App() {
           <p>{!items.length ? '不用补录以前的题。以后遇到真正值得再看的错误，拍张照片留下一句话即可。' : dueItems.length ? '系统只在该复习的日子提醒：当天、2 天后、1 周后。每天最多 5 题。' : '不需要为了打卡硬做题。遇到有代表性的错题，再顺手记下来。'}</p>
         </div>
         <div className="today-actions">{dueItems.length > 0 && <button className="primary large" onClick={startTodayRedo}><RotateCcw size={18} />开始今日复习</button>}<button className={dueItems.length ? 'secondary' : 'primary'} onClick={openCreate}><Plus size={18} />记一道代表性错题</button></div>
+      </section>
+
+      <section className={`learning-home-card panel ${practicedLearningToday ? 'done' : ''}`}>
+        <span><GraduationCap /></span>
+        <div>{activeLearningTopic ? <><p className="eyebrow">本轮只练一个方法 · {activeLearningCount}/7</p><h2>{activeLearningTopic.title}</h2><p>{practicedLearningToday ? '今天已经真实练过一次，不用为了连续打卡继续加量。' : activeLearningTopic.practice.instruction}</p></> : <><p className="eyebrow">47 集学习方法 · 23 个专题</p><h2>先选一个最想改善的问题</h2><p>方法不是拿来收藏的。一次只练一个专题，每次完成一个小动作。</p></>}</div>
+        <button className={activeLearningTopic && !practicedLearningToday ? 'primary' : 'secondary'} onClick={() => setView('methods')}>{activeLearningTopic ? practicedLearningToday ? '查看当前专题' : '开始今天练习' : '选择当前专题'}<ChevronRight size={16} /></button>
       </section>
 
       {items.length > 0 && <><section className="simple-stat-grid">
@@ -505,11 +547,11 @@ function App() {
           <div className="security-note"><ShieldCheck size={18} /><p><b>密钥保护：</b>API Key 只存于当前会话，不进入错题备份和 GitHub。公共或多人设备请在使用后关闭应用。生产部署建议改用自有服务端代理。</p></div>
         </article>
         <article className="panel setting-card">
-          <div className="setting-heading"><span className="stat-icon blue"><Download /></span><div><h2>备份错题</h2><p>导出包含全部错题和复习状态的 JSON 文件。</p></div></div>
-          <button className="secondary full" onClick={() => downloadBackup(items)}><Download size={18} />导出数据备份</button>
+          <div className="setting-heading"><span className="stat-icon blue"><Download /></span><div><h2>备份全部学习数据</h2><p>包含错题、重做状态、当前方法专题和练习记录。</p></div></div>
+          <button className="secondary full" onClick={() => downloadBackup(items, learningProgress)}><Download size={18} />导出数据备份</button>
         </article>
         <article className="panel setting-card">
-          <div className="setting-heading"><span className="stat-icon green"><Upload /></span><div><h2>恢复数据</h2><p>从本应用导出的 JSON 备份覆盖恢复。</p></div></div>
+          <div className="setting-heading"><span className="stat-icon green"><Upload /></span><div><h2>恢复数据</h2><p>兼容旧备份；新版同时恢复方法练习记录。</p></div></div>
           <input ref={backupInput} hidden type="file" accept="application/json,.json" onChange={(event) => importBackup(event.target.files?.[0])} />
           <button className="secondary full" onClick={() => backupInput.current?.click()}><Upload size={18} />选择备份文件</button>
         </article>
@@ -523,10 +565,10 @@ function App() {
 
   return <div className="app-shell">
     <aside className={mobileNav ? 'mobile-open' : ''}>
-      <div className="brand"><span><BookOpen /></span><div><strong>沪学错题本</strong><small>知错 · 会改 · 真掌握</small></div><button className="mobile-close" onClick={() => setMobileNav(false)}><X /></button></div>
+      <div className="brand"><span><BookOpen /></span><div><strong>沪学错题本</strong><small>会学 · 会改 · 真掌握</small></div><button className="mobile-close" onClick={() => setMobileNav(false)}><X /></button></div>
       <nav>{navItems.map((entry) => { const Icon = entry.icon; return <button key={entry.key} className={view === entry.key ? 'active' : ''} onClick={() => { if (entry.key === 'redo' && redoIndex >= redoQueue.length) setRedoQueue([]); setView(entry.key); setMobileNav(false) }}><Icon size={20} /><span>{entry.label}</span>{entry.key === 'notebook' && <em>{items.length}</em>}</button> })}</nav>
-      <div className="sidebar-tip"><Sparkles size={19} /><div><strong>{dueItems.length ? `今天 ${Math.min(dueItems.length, 5)} 道` : '今天已完成'}</strong><p>{dueItems.length ? '用 5 分钟重做，不必一次清空。' : '没有到期题目就休息。'}</p></div></div>
-      <div className="sidebar-footer">本地优先存储 · v0.1.0</div>
+      <div className="sidebar-tip"><Sparkles size={19} /><div><strong>{dueItems.length ? `今天重做 ${Math.min(dueItems.length, 5)} 道` : activeLearningTopic && !practicedLearningToday ? `今天练：${activeLearningTopic.title}` : '今天已完成'}</strong><p>{dueItems.length ? '用 5 分钟重做，不必一次清空。' : activeLearningTopic && !practicedLearningToday ? '只做当前专题的一个小动作。' : '没有到期任务就安心休息。'}</p></div></div>
+      <div className="sidebar-footer">本地优先存储 · v0.2.0</div>
     </aside>
     {mobileNav && <button className="nav-backdrop" onClick={() => setMobileNav(false)} />}
     <main>
@@ -534,6 +576,7 @@ function App() {
       <div className="page-content">
         {view === 'home' && renderHome()}
         {view === 'notebook' && renderNotebook()}
+        {view === 'methods' && <LearningMethodsPage progress={learningProgress} onProgressChange={setLearningProgress} onAction={handleLearningAction} onNotify={notify} />}
         {view === 'models' && renderModels()}
         {view === 'redo' && renderRedo()}
         {view === 'settings' && renderSettings()}
