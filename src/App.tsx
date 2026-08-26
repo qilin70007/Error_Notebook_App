@@ -568,7 +568,7 @@ function App() {
       <div className="brand"><span><BookOpen /></span><div><strong>沪学错题本</strong><small>会学 · 会改 · 真掌握</small></div><button className="mobile-close" onClick={() => setMobileNav(false)}><X /></button></div>
       <nav>{navItems.map((entry) => { const Icon = entry.icon; return <button key={entry.key} className={view === entry.key ? 'active' : ''} onClick={() => { if (entry.key === 'redo' && redoIndex >= redoQueue.length) setRedoQueue([]); setView(entry.key); setMobileNav(false) }}><Icon size={20} /><span>{entry.label}</span>{entry.key === 'notebook' && <em>{items.length}</em>}</button> })}</nav>
       <div className="sidebar-tip"><Sparkles size={19} /><div><strong>{dueItems.length ? `今天重做 ${Math.min(dueItems.length, 5)} 道` : activeLearningTopic && !practicedLearningToday ? `今天练：${activeLearningTopic.title}` : '今天已完成'}</strong><p>{dueItems.length ? '用 5 分钟重做，不必一次清空。' : activeLearningTopic && !practicedLearningToday ? '只做当前专题的一个小动作。' : '没有到期任务就安心休息。'}</p></div></div>
-      <div className="sidebar-footer">本地优先存储 · v0.2.0</div>
+      <div className="sidebar-footer">本地优先存储 · v0.2.1</div>
     </aside>
     {mobileNav && <button className="nav-backdrop" onClick={() => setMobileNav(false)} />}
     <main>

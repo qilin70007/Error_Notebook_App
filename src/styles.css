@@ -25,7 +25,7 @@
 
 * { box-sizing: border-box; }
 html { min-width: 320px; min-height: 100%; background: #f3f1ea; }
-body { margin: 0; min-width: 320px; min-height: 100vh; background: #f3f1ea; }
+body { margin: 0; min-width: 320px; min-height: 100vh; background: #f3f1ea; font-size: 16px; line-height: 1.6; }
 button, input, textarea, select { font: inherit; }
 button { color: inherit; }
 button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 3px solid rgba(23, 107, 91, .18); outline-offset: 2px; }
@@ -102,11 +102,11 @@ nav button em { font-style: normal; font-size: 11px; min-width: 23px; height: 21
 .welcome-panel button { position: relative; z-index: 1; }
 .welcome-actions { position: relative; z-index: 1; display: flex; gap: 9px; flex-wrap: wrap; justify-content: flex-end; }
 
-.primary, .secondary { min-height: 41px; padding: 0 15px; border-radius: 9px; display: inline-flex; justify-content: center; align-items: center; gap: 8px; cursor: pointer; transition: .18s ease; font-weight: 600; }
+.primary, .secondary { min-height: 45px; padding: 0 16px; border-radius: 9px; display: inline-flex; justify-content: center; align-items: center; gap: 8px; cursor: pointer; transition: .18s ease; font-size: 15px; font-weight: 600; }
 .primary { border: 1px solid var(--green); background: var(--green); color: white; }
 .secondary { border: 1px solid #d5ddd8; background: #fff; color: #38534c; }
 .secondary:hover { border-color: var(--green); color: var(--green); background: var(--green-soft); }
-.large { min-height: 48px; padding: 0 21px; }
+.large { min-height: 52px; padding: 0 22px; }
 .full { width: 100%; }
 
 .stat-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
@@ -270,10 +270,10 @@ nav button em { font-style: normal; font-size: 11px; min-width: 23px; height: 21
 .topic-library-body .topic-method { padding: 0 0 14px; border: 0; background: transparent; }
 .topic-library-body > button { width: 100%; }
 .toolbar { padding: 12px; display: flex; align-items: center; gap: 10px; box-shadow: 0 7px 20px rgba(39,56,50,.04); }
-.search-box { flex: 1; min-width: 210px; height: 42px; padding: 0 12px; display: flex; align-items: center; gap: 9px; border: 1px solid var(--line); border-radius: 9px; background: var(--paper-soft); color: #81908b; }
+.search-box { flex: 1; min-width: 210px; height: 46px; padding: 0 12px; display: flex; align-items: center; gap: 9px; border: 1px solid var(--line); border-radius: 9px; background: var(--paper-soft); color: #81908b; }
 .search-box input { min-width: 0; flex: 1; border: 0; background: transparent; outline: 0; }
 .search-box button { border: 0; background: transparent; cursor: pointer; color: #81908b; }
-.filter-control { height: 42px; padding: 0 9px; display: flex; align-items: center; gap: 7px; border: 1px solid var(--line); border-radius: 9px; background: white; color: #81908b; }
+.filter-control { height: 46px; padding: 0 10px; display: flex; align-items: center; gap: 7px; border: 1px solid var(--line); border-radius: 9px; background: white; color: #81908b; }
 .filter-control select { border: 0; background: transparent; outline: 0; color: var(--ink); cursor: pointer; }
 .select-all { justify-self: start; display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; padding-left: 5px; }
 input[type="checkbox"] { accent-color: var(--green); width: 16px; height: 16px; }
@@ -518,6 +518,130 @@ input[type="checkbox"] { accent-color: var(--green); width: 16px; height: 16px; 
 .toast.error { background: #7e3a35; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(8px); } }
 
+/* 舒适阅读字号：正文清楚、辅助信息不过小，同时保留标题层级。 */
+.brand small,
+nav button em,
+.sidebar-footer,
+.topbar span,
+.eyebrow,
+.simple-stat-grid small,
+.weakness small,
+.recent-card small,
+.recent-card em,
+.method-summary-chip small,
+.method-subject,
+.practice-round span,
+.practice-round small,
+.topic-method li > span,
+.practice-heading em,
+.method-category-heading span,
+.topic-library-card > summary small,
+.topic-card-status,
+.tag-row em,
+.ai-mark,
+.detail-label,
+.recap-grid > div > span,
+.solution-model-heading small,
+.model-card-heading small,
+.model-applicable,
+.subject-field small,
+.platform-chips span { font-size: 13px; line-height: 1.45; }
+
+.sidebar-tip p,
+.weekly-focus p:last-child,
+.learning-home-card p:last-child,
+.stat-card span:last-child,
+.weakness button,
+.method-summary-chip span,
+.method-welcome > div > p:last-child,
+.quick-topic-grid button,
+.active-method-heading > div:nth-child(2) > p:last-child,
+.method-why > summary,
+.method-why > summary > span b,
+.topic-method h4,
+.topic-method li,
+.subject-practice-tips p,
+.topic-practice-preview > span,
+.topic-practice-preview p,
+.topic-practice-preview small,
+.practice-instruction,
+.practice-app-action,
+.practice-checklist button,
+.practice-note > span,
+.practice-finish p,
+.method-library > summary span,
+.topic-library-card > summary p,
+.topic-problem,
+.select-all,
+.summary-content small,
+.recap-grid p,
+.explanation-more summary,
+.low-frequency-section > summary,
+.model-core,
+.solution-model-box li,
+.model-card li,
+.model-template b,
+.model-template p,
+.model-checks,
+.model-library-link,
+.variants details div,
+.card-actions button,
+.card-more > summary,
+.model-intro p,
+.model-subject-tabs button,
+.model-example summary,
+.model-example > div,
+.extra-practice > summary,
+.redo-progress,
+.redo-model summary,
+.redo-model ol,
+.redo-model p,
+.setting-heading p,
+.settings-form label > span,
+.form-field > span,
+.form-grid label > span,
+.security-note p,
+.about-card p,
+.quick-capture-note p,
+.image-upload,
+.analysis-choice span,
+.analysis-choice button,
+.advanced-fields > summary,
+.global-loading,
+.toast { font-size: 14px; line-height: 1.55; }
+
+.today-copy > p:last-child,
+.simple-stat-grid span,
+.weakness strong,
+.empty-mini p,
+.recent-card strong,
+.page-title-row p:last-child,
+.topic-library-card > summary strong,
+.analysis-box p,
+.variants summary { font-size: 15px; line-height: 1.6; }
+
+.topbar strong,
+.welcome-panel p:last-child,
+.summary-content strong,
+.solution-model-heading strong,
+.model-intro strong { font-size: 16px; line-height: 1.5; }
+
+.brand strong,
+.learning-home-card h2,
+.model-card-heading h2,
+.setting-heading h2,
+.about-card h2 { font-size: 18px; }
+
+.quick-topic-grid button { min-height: 50px; }
+.practice-checklist button { min-height: 47px; padding: 10px 12px; }
+.topic-library-card > summary { min-height: 118px; }
+.model-subject-tabs button { min-height: 42px; }
+.settings-form input,
+.form-field input,
+.form-field select,
+.form-grid input,
+.form-grid select { min-height: 45px; }
+
 @media (max-width: 1050px) {
   .stat-grid { grid-template-columns: repeat(2, 1fr); }
   .recent-grid { grid-template-columns: 1fr; }
@@ -538,7 +662,7 @@ input[type="checkbox"] { accent-color: var(--green); width: 16px; height: 16px; 
   .topbar { height: 67px; padding: 0 17px; }
   .menu-button { display: grid; place-items: center; }
   .topbar > div span { display: none; }
-  .topbar > div strong { font-size: 12px; }
+  .topbar > div strong { font-size: 15px; }
   .quick-add span { display: none; }
   .quick-add { width: 39px; height: 39px; padding: 0; justify-content: center; }
   .page-content { padding: 24px 16px 55px; }
@@ -611,7 +735,7 @@ input[type="checkbox"] { accent-color: var(--green); width: 16px; height: 16px; 
   .error-detail { padding: 0 14px 17px; }
   .card-more > div { flex-wrap: wrap; }
   .variants details div { padding-left: 15px; padding-right: 15px; }
-  .page-title-row .secondary, .page-title-row .primary { font-size: 12px; }
+  .page-title-row .secondary, .page-title-row .primary { font-size: 14px; }
   .redo-progress { grid-template-columns: auto 1fr; }
   .redo-progress em { display: none; }
   .redo-question { display: grid; }

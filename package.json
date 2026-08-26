@@ -1,7 +1,7 @@
 {
   "name": "shanghai-error-notebook",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "面向上海初中生的跨平台智能错题本",
   "author": "qilin70007",
   "repository": "https://github.com/qilin70007/Error_Notebook_App",
