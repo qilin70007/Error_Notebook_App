@@ -14,6 +14,7 @@ import {
 } from 'docx'
 import { saveAs } from 'file-saver'
 import type { ErrorItem } from '../types'
+import { getSolutionModelForItem } from './solutionModels'
 
 function dateText(value: string): string {
   return new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(value))
@@ -100,6 +101,7 @@ export async function exportRedoDocx(items: ErrorItem[]): Promise<void> {
   )
 
   items.forEach((item, index) => {
+    const solutionModel = getSolutionModelForItem(item)
     children.push(
       new Paragraph({
         text: `${index + 1}. ${item.title}`,
@@ -110,6 +112,19 @@ export async function exportRedoDocx(items: ErrorItem[]): Promise<void> {
       labelLine('错误类型', item.mistakeType),
       labelLine('正确答案', item.correctAnswer),
       labelLine('正确思路', item.correctSolution),
+      labelLine('标准解题模型', `${solutionModel.title}（${solutionModel.category}）`),
+      labelLine('核心方法', solutionModel.coreMethod),
+      new Paragraph({
+        spacing: { before: 80, after: 60 },
+        children: [new TextRun({ text: '标准步骤：', bold: true, font: 'Microsoft YaHei' })],
+      }),
+      ...solutionModel.steps.map((step, stepIndex) => new Paragraph({
+        text: `${stepIndex + 1}. ${step}`,
+        indent: { left: 360 },
+        spacing: { after: 60 },
+      })),
+      labelLine('作答模板', solutionModel.answerTemplate),
+      labelLine('检查清单', solutionModel.checks.join('；')),
       labelLine('错因定位', item.rootCause),
       labelLine('改进建议', item.improvementAdvice),
     )

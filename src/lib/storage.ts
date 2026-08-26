@@ -1,9 +1,10 @@
-import type { AiSettings, ErrorItem } from '../types'
-import { sampleItems } from './sampleData'
+import type { AiSettings, ErrorItem, LearningProgress } from '../types'
+import { emptyLearningProgress } from './learningProgress'
 
 const ITEMS_KEY = 'huxue-error-items-v1'
 const SETTINGS_KEY = 'huxue-ai-settings-v1'
 const API_KEY_SESSION = 'huxue-ai-api-key'
+const LEARNING_PROGRESS_KEY = 'huxue-learning-progress-v1'
 
 export const defaultAiSettings: AiSettings = {
   enabled: false,
@@ -14,11 +15,11 @@ export const defaultAiSettings: AiSettings = {
 export function loadItems(): ErrorItem[] {
   try {
     const saved = localStorage.getItem(ITEMS_KEY)
-    if (!saved) return sampleItems
+    if (!saved) return []
     const parsed = JSON.parse(saved)
-    return Array.isArray(parsed) ? parsed : sampleItems
+    return Array.isArray(parsed) ? parsed : []
   } catch {
-    return sampleItems
+    return []
   }
 }
 
@@ -53,8 +54,27 @@ export function saveSessionApiKey(key: string): void {
   else sessionStorage.removeItem(API_KEY_SESSION)
 }
 
-export function downloadBackup(items: ErrorItem[]): void {
-  const blob = new Blob([JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), items }, null, 2)], {
+export function loadLearningProgress(): LearningProgress {
+  try {
+    const saved = localStorage.getItem(LEARNING_PROGRESS_KEY)
+    if (!saved) return { ...emptyLearningProgress, records: [] }
+    const parsed = JSON.parse(saved) as Partial<LearningProgress>
+    return {
+      activeTopicId: typeof parsed.activeTopicId === 'string' ? parsed.activeTopicId : undefined,
+      activeStartedAt: typeof parsed.activeStartedAt === 'string' ? parsed.activeStartedAt : undefined,
+      records: Array.isArray(parsed.records) ? parsed.records : [],
+    }
+  } catch {
+    return { ...emptyLearningProgress, records: [] }
+  }
+}
+
+export function saveLearningProgress(progress: LearningProgress): void {
+  localStorage.setItem(LEARNING_PROGRESS_KEY, JSON.stringify(progress))
+}
+
+export function downloadBackup(items: ErrorItem[], learningProgress: LearningProgress): void {
+  const blob = new Blob([JSON.stringify({ version: 2, exportedAt: new Date().toISOString(), items, learningProgress }, null, 2)], {
     type: 'application/json',
   })
   const link = document.createElement('a')
@@ -64,8 +84,16 @@ export function downloadBackup(items: ErrorItem[]): void {
   URL.revokeObjectURL(link.href)
 }
 
-export async function parseBackup(file: File): Promise<ErrorItem[]> {
+export interface ParsedBackup {
+  items: ErrorItem[]
+  learningProgress: LearningProgress
+}
+
+export async function parseBackup(file: File): Promise<ParsedBackup> {
   const data = JSON.parse(await file.text())
   if (!data || !Array.isArray(data.items)) throw new Error('不是有效的错题本备份文件')
-  return data.items as ErrorItem[]
+  const learningProgress = data.learningProgress && Array.isArray(data.learningProgress.records)
+    ? data.learningProgress as LearningProgress
+    : { ...emptyLearningProgress, records: [] }
+  return { items: data.items as ErrorItem[], learningProgress }
 }
